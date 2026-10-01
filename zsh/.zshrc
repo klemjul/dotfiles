@@ -17,11 +17,52 @@ export EDITOR='code -w'
 
 # ===== ALIAS =====
 alias tf='terraform'
-alias agent-dev='docker run -it --rm \
-  -e OPENCODE_API_KEY="$OPENCODE_API_KEY" \
-  -v $(pwd):/workspace \
-  -v ~/.ssh/klemjulbot:/home/developer/.ssh:ro \
-  -w /workspace \
-  opencode-agent-dev
-'
+
+_agent-compose() {
+  local project_id
+  project_id=$(printf '%s' "$PWD" | shasum | cut -c1-12)
+
+  PROJECT_DIR="$PWD" docker compose \
+    -f "$HOME/.dotfiles/docker/agentic/compose.yaml" \
+    -p "agent-$project_id" \
+    "$@"
+}
+
+agent-dev() (
+  trap '_agent-compose down' EXIT
+  _agent-compose run --rm agent "$@"
+)
+
+agent-dev-monorepo() (
+  trap '_agent-compose down' EXIT
+  local -a args=() dirs=(node_modules)
+  local p v project_id mount_id
+
+  project_id=$(printf '%s' "$PWD" | shasum | cut -c1-12)
+
+  # (N) allows apps/ or packages/ to be absent in zsh.
+  for p in apps/*/(N) packages/*/(N); do
+    [[ -f "${p}package.json" ]] &&
+      dirs+=("${p%/}/node_modules")
+  done
+
+  ## cache node_modules volumes
+  for p in "${dirs[@]}"; do
+    mount_id=$(printf '%s' "$p" | shasum | cut -c1-12)
+    v="agent-${project_id}-nm-${mount_id}"
+    args+=(-v "$v:/workspace/$p")
+
+    if ! docker volume inspect "$v" >/dev/null 2>&1; then
+      docker run --rm \
+          --user root \
+          --cap-drop ALL --cap-add CHOWN \
+          --security-opt no-new-privileges:true \
+          --network none \
+          --entrypoint chown \
+          -v "$v:/d" \
+          opencode-agent-dev developer:developer /d || exit
+    fi
+  done
+  _agent-compose run --rm "${args[@]}" agent "$@"
+)
 

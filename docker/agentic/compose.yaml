@@ -1,0 +1,92 @@
+# Agent + DinD for Docker builds and Testcontainers.
+#
+# Initialize ~/.agent-sandbox and log in once; see README.md.
+# Run: PROJECT_DIR=/path/to/project docker compose run --rm agent
+# Reset DinD: docker compose down -v (host files and logins persist).
+#
+# Privileged DinD separates test resources, not malicious agents from the VM.
+
+services:
+  dind:
+    # docker:29.8.1-dind
+    image: docker@sha256:3f3c01aaaebf7cce837356b688b7c059a4749f10bd7660dec7c58fc454a283f0
+    privileged: true
+    # dind's generated server cert includes $(hostname); match the DOCKER_HOST name
+    hostname: dind
+    environment:
+      # dind generates CA/server/client certs here and listens on tcp://0.0.0.0:2376 with TLS
+      DOCKER_TLS_CERTDIR: /certs
+    volumes:
+      - dind-certs-client:/certs/client
+      - dind-data:/var/lib/docker
+      # Same path as in the agent so `docker run -v /workspace/...` resolves correctly
+      - ${PROJECT_DIR:-.}:/workspace
+    networks: [dind]
+    # No host port is published; the agent connects over the Compose network.
+    healthcheck:
+      test: ["CMD", "docker", "info"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  agent:
+    build: .
+    image: opencode-agent-dev
+    depends_on:
+      dind:
+        condition: service_healthy
+    environment:
+      DOCKER_HOST: tcp://dind:2376
+      DOCKER_TLS_VERIFY: "1"
+      DOCKER_CERT_PATH: /certs/client
+      # Containers started by the agent publish ports on `dind`, not localhost
+      TESTCONTAINERS_HOST_OVERRIDE: dind
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
+      OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:-}
+      GH_TOKEN: ${GH_TOKEN:-}
+      COLORTERM: truecolor
+    volumes:
+      - dind-certs-client:/certs/client:ro
+      - ${PROJECT_DIR:-.}:/workspace
+      - ${HOME}/.ssh/klemjulbot:/home/developer/.ssh:ro
+
+      # Dedicated CLI state, separate from personal configs; shared across projects.
+      # Writable for settings and login refresh. Initialize sources first (README.md).
+      # Codex: config.toml, sessions, and auth.json with file-based credentials.
+      - type: bind
+        source: ${HOME}/.agent-sandbox/codex
+        target: /home/developer/.codex
+        bind:
+          create_host_path: false
+
+      # Claude: settings, sessions, and .credentials.json.
+      - type: bind
+        source: ${HOME}/.agent-sandbox/claude
+        target: /home/developer/.claude
+        bind:
+          create_host_path: false
+
+      # Claude global state. Source must be a JSON file (initially {}).
+      - type: bind
+        source: ${HOME}/.agent-sandbox/claude.json
+        target: /home/developer/.claude.json
+        bind:
+          create_host_path: false
+    working_dir: /workspace
+    networks: [dind]
+    # Hardening: no capabilities, no privilege escalation (this also disables sudo)
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stdin_open: true
+    tty: true
+    # Uncomment for `opencode web --hostname 0.0.0.0` (bound to localhost only)
+    # ports:
+    #   - "127.0.0.1:4096:4096"
+
+networks:
+  dind: {}
+
+volumes:
+  dind-certs-client:
+  dind-data:

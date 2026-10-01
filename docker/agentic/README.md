@@ -31,6 +31,31 @@ docker build --build-arg DOTFILES_REF=abc1234 -t opencode-agent-dev .
 
 ## Running
 
+### Compose sandbox with persistent agent logins
+
+Claude/Codex state lives in `~/.agent-sandbox`, separate from your personal configuration.
+
+Initialize once (safe to rerun):
+
+```sh
+mkdir -p "$HOME/.agent-sandbox/codex" "$HOME/.agent-sandbox/claude"
+chmod 700 "$HOME/.agent-sandbox" "$HOME/.agent-sandbox/codex" "$HOME/.agent-sandbox/claude"
+
+[ -f "$HOME/.agent-sandbox/claude.json" ] ||
+  printf '{}\n' > "$HOME/.agent-sandbox/claude.json"
+```
+
+**Docker Desktop (recommended):** add the bind-mounted host paths under
+**Settings → Resources → File sharing**, then click **Apply & restart**:
+
+Paths under your home directory are usually shared by default, but listing them explicitly avoids `mounts denied` / `path is not shared` errors when Compose starts.
+
+For normal use, mount the project you want to work on:
+
+```sh
+PROJECT_DIR=/absolute/path/to/project docker compose run --rm agent
+```
+
 > **Linux users:** append `--add-host=host.docker.internal:host-gateway` to `docker run` commands so the container can reach services on the host (e.g., Ollama). This is automatic on macOS and Windows Docker Desktop.
 
 ### Interactive TUI on the current directory
